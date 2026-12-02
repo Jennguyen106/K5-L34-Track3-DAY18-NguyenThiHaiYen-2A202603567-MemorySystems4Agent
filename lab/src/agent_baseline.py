@@ -4,8 +4,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from config import LabConfig, load_config
-from memory_store import estimate_tokens
+from memory_store import (
+    compose_recall_answer,
+    estimate_tokens,
+    facts_from_messages,
+    is_recall_request,
+    requested_fields,
+)
 from model_provider import build_chat_model
+
+SYSTEM_PROMPT = "Bạn là trợ lý tiếng Việt. Chỉ dùng lịch sử của thread hiện tại; trả lời ngắn gọn."
+ACK_RESPONSE = "Mình đã ghi nhận trong cuộc trò chuyện này."
 
 
 @dataclass
@@ -46,15 +55,21 @@ class BaselineAgent:
         - có thể thêm key khác, ví dụ `"prompt_tokens"`, `"mode"`
         """
 
-        raise NotImplementedError
+        # Live mode là bonus và chưa nối; core luôn đi đường offline xác định.
+        # `user_id` cố ý không dùng để tra nhớ: Baseline không mang fact sang thread khác.
+        return self._reply_offline(thread_id, message)
 
     def token_usage(self, thread_id: str) -> int:
-        # TODO CP2: return cumulative agent token count for one thread.
-        raise NotImplementedError
+        """Tổng token user + assistant của thread (mỗi message đếm đúng một lần)."""
+
+        session = self.sessions.get(thread_id)
+        return session.token_usage if session else 0
 
     def prompt_token_usage(self, thread_id: str) -> int:
-        # TODO CP2: estimate how much prompt context this baseline kept processing.
-        raise NotImplementedError
+        """Tổng context đã xử lý: mỗi lượt gửi lại system + toàn bộ lịch sử thread + user hiện tại."""
+
+        session = self.sessions.get(thread_id)
+        return session.prompt_tokens_processed if session else 0
 
     def compaction_count(self, thread_id: str) -> int:
         # Baseline has no compact memory.
@@ -74,7 +89,24 @@ class BaselineAgent:
         - Never remember facts across different thread ids
         """
 
-        raise NotImplementedError
+        session = self.sessions.setdefault(thread_id, SessionState())
+        session.messages.append({"role": "user", "content": message})
+
+        # Prompt của lượt này = system + toàn bộ lịch sử thread (đã gồm user hiện tại đúng 1 lần).
+        prompt_tokens = estimate_tokens(SYSTEM_PROMPT) + sum(
+            estimate_tokens(m["content"]) for m in session.messages
+        )
+
+        if is_recall_request(message):
+            facts = facts_from_messages(session.messages[:-1])
+            response = compose_recall_answer(facts, requested_fields(message))
+        else:
+            response = ACK_RESPONSE
+
+        session.messages.append({"role": "assistant", "content": response})
+        session.prompt_tokens_processed += prompt_tokens
+        session.token_usage += estimate_tokens(message) + estimate_tokens(response)
+        return {"response": response, "prompt_tokens": prompt_tokens, "mode": "offline"}
 
     def _maybe_build_langchain_agent(self):
         """TUỲ CHỌN (bonus live mode) — bỏ qua được nếu chỉ làm offline.

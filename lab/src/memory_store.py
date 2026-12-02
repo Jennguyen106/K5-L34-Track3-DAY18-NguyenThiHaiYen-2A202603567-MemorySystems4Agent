@@ -354,6 +354,66 @@ def extract_profile_updates(message: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
+# Recall helpers (dùng chung cho Baseline và Advanced để trả lời offline xác định)
+# ---------------------------------------------------------------------------
+
+_FIELD_CUES: dict[str, re.Pattern[str]] = {
+    "name": re.compile(r"\btên\b", re.IGNORECASE),
+    "location": re.compile(r"ở đâu|nơi ở|\bsống\b|đang ở|còn ở|ở [A-ZĐ]", re.IGNORECASE),
+    "profession": re.compile(r"nghề|làm gì|công việc", re.IGNORECASE),
+    "response_style": re.compile(r"style|kiểu trả lời|cách trả lời|trả lời (?:mình|như)", re.IGNORECASE),
+    "interests": re.compile(r"quan tâm|sở thích", re.IGNORECASE),
+    "favorite_drink": re.compile(r"đồ uống|thức uống|uống gì", re.IGNORECASE),
+    "favorite_food": re.compile(r"món ăn|ăn gì", re.IGNORECASE),
+    "pet": re.compile(r"\bnuôi\b|thú cưng|con gì", re.IGNORECASE),
+}
+_PROFILE_OVERVIEW = re.compile(r"là ai|tóm tắt (?:ngắn )?về mình|giới thiệu về mình", re.IGNORECASE)
+_RECALL_VERBS = re.compile(r"nhắc lại|nhớ lại|tóm tắt|cho (?:mình )?biết|là gì|là ai", re.IGNORECASE)
+
+
+def requested_fields(message: str) -> list[str]:
+    """Các field hồ sơ mà câu hỏi/yêu cầu nhắc lại đang hỏi tới (theo thứ tự PROFILE_FIELDS)."""
+
+    text = normalize_text(message)
+    fields = [key for key, cue in _FIELD_CUES.items() if cue.search(text)]
+    if _PROFILE_OVERVIEW.search(text):
+        fields = list(dict.fromkeys(["name", "profession", "interests", *fields]))
+    return [k for k in PROFILE_FIELDS if k in fields]
+
+
+def is_recall_request(message: str) -> bool:
+    """True khi message là câu hỏi/yêu cầu nhắc lại fact, không phải câu khẳng định để ghi nhớ."""
+
+    text = normalize_text(message)
+    if not requested_fields(text):
+        return False
+    return any(_is_question(s) for s in split_sentences(text)) or bool(_RECALL_VERBS.search(text))
+
+
+def facts_from_messages(messages: list[dict[str, str]]) -> dict[str, str]:
+    """Gộp fact từ các message của user theo thứ tự thời gian (correction sau thắng)."""
+
+    facts: dict[str, str] = {}
+    for message in messages:
+        if message.get("role", "user") == "user":
+            facts = merge_facts(facts, extract_profile_updates(message.get("content", "")))
+    return facts
+
+
+def compose_recall_answer(facts: dict[str, str], fields: list[str]) -> str:
+    """Câu trả lời xác định chỉ dùng giá trị hiện tại của từng field (không liệt kê fact cũ)."""
+
+    known = [f"{PROFILE_FIELDS[k]}: {facts[k].replace(' | ', '; ')}" for k in fields if facts.get(k)]
+    missing = [PROFILE_FIELDS[k].lower() for k in fields if not facts.get(k)]
+    parts = []
+    if known:
+        parts.append("Theo những gì mình nhớ — " + ". ".join(known) + ".")
+    if missing:
+        parts.append("Mình chưa có thông tin về " + ", ".join(missing) + ".")
+    return " ".join(parts) or "Mình chưa có thông tin để trả lời câu này."
+
+
+# ---------------------------------------------------------------------------
 # Summary + compact memory
 # ---------------------------------------------------------------------------
 
@@ -388,11 +448,7 @@ def summarize_messages(messages: list[dict[str, str]], max_items: int = 6) -> st
     `max_items` ghi chú cuối, nên độ dài summary bị chặn dù lịch sử dài bao nhiêu.
     """
 
-    facts: dict[str, str] = {}
-    for message in messages:
-        if message.get("role", "user") == "user":
-            facts = merge_facts(facts, extract_profile_updates(message.get("content", "")))
-    return _render_summary(facts, _note_lines(messages, max_items))
+    return _render_summary(facts_from_messages(messages), _note_lines(messages, max_items))
 
 
 @dataclass
