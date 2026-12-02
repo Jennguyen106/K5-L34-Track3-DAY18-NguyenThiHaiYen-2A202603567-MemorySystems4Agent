@@ -202,7 +202,7 @@ _NEGATIVE_MARKERS = (
     "đi họp", "họp", "công tác", "du lịch", "ghé", "chỉ là", "đùa", "giỡn", "ví dụ", "nhắc", "đừng",
 )
 
-_NAME_PATTERN = re.compile(r"(?:(?:mình|tôi|em|tớ)\s+tên\s+là|tên\s+(?:của\s+)?(?:mình|tôi|em|tớ)\s+là)\s+(.+)", re.IGNORECASE)
+_NAME_PATTERN = re.compile(r"(?:\b(?:mình|tôi|em|tớ)\s+tên(?:\s+là)?|tên\s+(?:của\s+)?(?:mình|tôi|em|tớ)\s+là)\s+(.+)", re.IGNORECASE)
 _LOCATION_CUE = re.compile(r"(?:\bở|\bsống|\btại|\bsang|\bvề|\bđến|\btới|nơi ở(?: hiện tại)?\s+(?:là|vẫn là))\s*$", re.IGNORECASE)
 _ROLE_NOUNS = (
     r"engineer|developer|dev|manager|scientist|designer|analyst|researcher|architect|consultant|"
